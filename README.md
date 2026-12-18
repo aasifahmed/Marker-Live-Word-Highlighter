@@ -17,6 +17,8 @@ Use
 - Create sets ("Names", "Deadlines", "Warnings"...), each with its own color.
 - Click a set's color swatch to open the picker: presets, hue/saturation/lightness sliders, or a hex code.
 - Add words with commas or one per line; toggle a set on/off without deleting it.
+- The box at the top of the popup lists every word found on the current page with its count in brackets, biggest first.
+  It updates live as the page loads more content.
 
 Make it work everywhere (Chrome settings the extension cannot change itself)
 - Incognito / private windows: chrome://extensions > Marker > Details > turn on **Allow in Incognito**

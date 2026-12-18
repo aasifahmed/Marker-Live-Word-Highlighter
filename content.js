@@ -33,6 +33,9 @@
   let regex = null;
   let minLen = 1;                  // shortest word: shorter text nodes can't match, skip them
   let colorMap = new Map();        // normalized word -> style { name, bg, fg }
+  let labels = new Map();          // normalized word -> word as the user typed it (for display)
+  let wordCounts = new Map();      // normalized word -> how many highlights it has on this page
+  let rangeKey = new WeakMap();    // Range -> normalized word (so counts stay right when ranges are removed)
   let styles = new Map();          // set index -> style
   let sig = "";                    // which word belongs to which set (detects non-color changes)
   let appliedEnabled = true;
@@ -95,12 +98,21 @@
     adopt(document); // also re-adopts if the page overwrote document.adoptedStyleSheets
   }
 
+  // Single place where a highlight is removed, so the per-word counts never drift.
+  function dropRange(h, r) {
+    if (!h.has(r)) return;
+    h.delete(r);
+    rangeCount--;
+    const key = rangeKey.get(r);
+    if (key === undefined) return;
+    const left = (wordCounts.get(key) || 0) - 1;
+    if (left > 0) wordCounts.set(key, left); else wordCounts.delete(key);
+  }
+
   function clearNode(node) {
     const list = rangesByNode.get(node);
     if (!list) return;
-    for (const [h, r] of list) {
-      if (h.has(r)) { h.delete(r); rangeCount--; }
-    }
+    for (const [h, r] of list) dropRange(h, r);
     rangesByNode.delete(node);
   }
 
@@ -110,7 +122,7 @@
     highlights.forEach((h) => {
       const dead = [];
       for (const r of h) if (r.collapsed || !r.startContainer.isConnected) dead.push(r);
-      dead.forEach((r) => { h.delete(r); rangeCount--; });
+      dead.forEach((r) => dropRange(h, r));
     });
   }
 
@@ -170,6 +182,7 @@
 
   function build() {
     const map = new Map();
+    const names = new Map();
     const setStyles = new Map();
     const list = [];
     const sigParts = [];
@@ -188,13 +201,14 @@
         const key = norm(t);
         if (map.has(key)) continue; // first set wins if a word appears twice
         map.set(key, style);
+        names.set(key, t);
         list.push(key);
         sigParts.push(key + "\u0001" + idx);
         if (key.length < shortest) shortest = key.length;
       }
     });
 
-    const out = { map, styles: setStyles, sig: sigParts.join("\u0002"), min: 1, re: null };
+    const out = { map, labels: names, styles: setStyles, sig: sigParts.join("\u0002"), min: 1, re: null };
     if (!list.length) return out;
 
     const body = `(?:${trieToPattern(list)})`; // greedy, so "New York" still beats "New"
@@ -239,8 +253,11 @@
       range.setStart(node, match.index);
       range.setEnd(node, match.index + match[0].length);
 
-      const h = getHighlight((colorMap.get(norm(match[0])) || FALLBACK_STYLE).name);
+      const key = norm(match[0]);
+      const h = getHighlight((colorMap.get(key) || FALLBACK_STYLE).name);
       h.add(range);
+      rangeKey.set(range, key);
+      wordCounts.set(key, (wordCounts.get(key) || 0) + 1);
       (list = list || []).push([h, range]);
       rangeCount++;
     }
@@ -397,6 +414,8 @@
     highlights.forEach((h, name) => { h.clear(); CSS.highlights.delete(name); });
     highlights.clear();
     rangesByNode = new WeakMap();
+    rangeKey = new WeakMap();
+    wordCounts.clear();
     rangeCount = 0;
     capped = false;
     shadowRoots.clear(); // rediscovered on the next scan
@@ -408,6 +427,7 @@
     const built = build();
     regex = built.re;
     colorMap = built.map;
+    labels = built.labels;
     styles = built.styles;
     sig = built.sig;
     minLen = built.min;
@@ -430,6 +450,7 @@
 
     if (unchanged) {
       colorMap = built.map;
+      labels = built.labels;
       styles = built.styles;
       writeSheet();
     } else {
@@ -463,7 +484,13 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === "mk-count") {
-      sendResponse({ count: totalRanges(), capped });
+      const words = [];
+      wordCounts.forEach((count, key) => {
+        const style = colorMap.get(key) || FALLBACK_STYLE;
+        words.push({ word: labels.get(key) || key, count, bg: style.bg, fg: style.fg });
+      });
+      words.sort((a, b) => b.count - a.count || a.word.localeCompare(b.word));
+      sendResponse({ count: totalRanges(), capped, words });
     }
   });
 })();

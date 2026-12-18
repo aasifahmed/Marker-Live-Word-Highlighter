@@ -18,6 +18,9 @@ const els = {
   sets: $("sets"),
   newSet: $("newSet"),
   total: $("wordTotal"),
+  foundList: $("foundList"),
+  foundTotal: $("foundTotal"),
+  foundEmpty: $("foundEmpty"),
   status: $("status"),
   dot: $("statusDot")
 };
@@ -392,6 +395,37 @@ els.caseSensitive.addEventListener("change", () => {
   chrome.storage.local.set({ caseSensitive: state.caseSensitive });
 });
 
+/* ---------- Words found on the current tab ---------- */
+
+let foundSig = null; // skip re-drawing when nothing changed, so scrolling and hover aren't disturbed
+
+function renderFound(words, emptyMsg) {
+  const list = words || [];
+  const sig = emptyMsg + "|" + list.map((w) => `${w.word}\u0001${w.count}\u0001${w.bg}`).join("\u0002");
+  if (sig === foundSig) return;
+  foundSig = sig;
+
+  els.foundList.textContent = "";
+  list.forEach((w) => {
+    const li = document.createElement("li");
+    li.className = "found-chip";
+    li.style.setProperty("--c", w.bg);
+    li.style.setProperty("--fg", w.fg);
+
+    const word = document.createElement("span");
+    word.textContent = w.word;
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = `(${w.count})`;
+
+    li.append(word, n);
+    els.foundList.appendChild(li);
+  });
+
+  els.foundTotal.textContent = String(list.length);
+  els.foundEmpty.textContent = list.length ? "" : emptyMsg;
+}
+
 /* ---------- Live count for the current tab ---------- */
 
 async function updateStatus() {
@@ -399,6 +433,10 @@ async function updateStatus() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const res = await chrome.tabs.sendMessage(tab.id, { type: "mk-count" }, { frameId: 0 });
     const n = res.count;
+    renderFound(
+      state.enabled ? res.words : [],
+      state.enabled ? "None of your words are on this page yet." : "Highlighting is off."
+    );
     els.dot.classList.toggle("live", state.enabled);
     els.status.textContent = !state.enabled
       ? "Highlighting is off"
@@ -408,6 +446,7 @@ async function updateStatus() {
           ? "No matches on this page yet"
           : `${n} highlight${n === 1 ? "" : "s"} on this page`;
   } catch {
+    renderFound([], "Can\u2019t read this page.");
     els.dot.classList.remove("live");
     els.status.textContent = "Can\u2019t reach this page. Reload the tab, or it may be a browser-protected page.";
   }
